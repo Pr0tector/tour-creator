@@ -1,6 +1,7 @@
 import math
 from pathlib import Path
 from tkinter import *
+from datetime import datetime, timedelta
 
 import customtkinter as ctk
 import sqlite3
@@ -234,7 +235,6 @@ class Navbar(ctk.CTk):
                 for i in range(len(descriptions)):
                     if(descriptions[i]["description_id"] == id):
                         locations = self.get_all_locations_id_name()
-                        print(locations)
                         for location in locations:
                             if location.split()[0].strip() == str(descriptions[i]["place_id"]):
                                 description[0] = location
@@ -770,6 +770,8 @@ class Navbar(ctk.CTk):
         self.content_frame.map_frame.tour_creator_frame = ctk.CTkScrollableFrame(self.content_frame.map_frame, fg_color="#27571A")
         self.content_frame.map_frame.tour_creator_frame.pack(side="right", fill="y")
         self.tour_locations = []
+        self.tour_time = []
+        self.curent_time = "10:00"
 
         add_tour_location_button_state = "normal" if getattr(self, "selected_place_id", None) is not None else "disabled"
         self.add_tour_location_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="Add Location", command=self.add_tour_location, fg_color="#343638", state=add_tour_location_button_state)
@@ -782,10 +784,15 @@ class Navbar(ctk.CTk):
         info = self.get_place_tour_info(self.selected_place_id)
         if info is None:
             return
-    
+
+        travel = None
+        if len(self.tour_locations) != 0:
+            travel = self.add_travel()
+
         name = info["name"]
-        opening_time, closing_time = info["opening_time"] or "N/A", info["closing_time"] or "N/A"
-        visit_duration = info["visit_duration"] or "N/A"
+        opening_time, closing_time = info["opening_time"] or "0:00", info["closing_time"] or "23:59"
+        visit_duration = info["visit_duration"] or "0:30"
+
 
         self.content_frame.map_frame.tour_creator_frame.update_idletasks()
         available_width = max(self.content_frame.map_frame.tour_creator_frame._parent_canvas.winfo_width() - 30, 1)
@@ -798,15 +805,47 @@ class Navbar(ctk.CTk):
         ctk.CTkLabel(tour_location_frame, text=name, font=("Arial", 12, "bold"), justify="center", wraplength=available_width).grid(row=0, column=0, padx=5, pady=5)
         ctk.CTkLabel(tour_location_frame, text=f"Working Hours: {opening_time} - {closing_time}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=1, column=0, padx=5, pady=5)
         ctk.CTkLabel(tour_location_frame, text=f"Visit Duration: {visit_duration}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=2, column=0, padx=5, pady=5)
+        start = self.curent_time
+        visit_start = datetime.strptime(self.curent_time, "%H:%M")
+        hours, minutes = map(int, visit_duration.split(":"))
+        duration = timedelta(hours=hours, minutes=minutes)
+        self.tour_time.append(duration)
+        visit_end = visit_start + duration
+        self.curent_time = str(str(visit_end.hour) +":"+ str(visit_end.minute))
+        if(datetime.strptime(opening_time, "%H:%M") <= datetime.strptime(start, "%H:%M") and datetime.strptime(closing_time, "%H:%M") >= datetime.strptime(self.curent_time, "%H:%M")):
+            ctk.CTkLabel(tour_location_frame, text=f"Visit Time: {visit_start.hour}:{visit_start.minute} - {visit_end.hour}:{visit_end.minute}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=3, column=0, padx=5, pady=5)
+        else:
+            ctk.CTkLabel(tour_location_frame, text=f"Visitation is impossible", font=("Arial", 12), justify="center", wraplength=available_width, text_color="#FF0000").grid(row=3, column=0, padx=5, pady=5)
+        button = ctk.CTkButton(tour_location_frame, text="Remove Location", command=lambda frame=tour_location_frame, travel=travel: self.remove_location(frame, travel), fg_color="#343638")
+        button.grid(row=4, column=0, padx=5, pady=5)
 
-        button = ctk.CTkButton(tour_location_frame, text="Remove Location", command=lambda frame=tour_location_frame: self.remove_location(frame), fg_color="#343638")
-        button.grid(row=3, column=0, padx=5, pady=5)
-
-    def remove_location(self, frame):
+    def remove_location(self, frame, travel):
         if frame in self.tour_locations:
             self.tour_locations.remove(frame)
+            if(len(self.tour_locations) > 1):
+                self.tour_locations.remove(travel)
 
         frame.destroy()
+        if(len(self.tour_locations) > 1):
+            travel.destroy()
+        
+    def add_travel(self):
+        tour_travel_frame = Frame(self.content_frame.map_frame.tour_creator_frame, bg="#000000")
+        tour_travel_frame.grid_columnconfigure(0, weight=1)
+        tour_travel_frame.pack(fill="x", padx=10, pady=5)
+        self.tour_locations.append(tour_travel_frame)
+        #dodać pobieranie czasu poróży Kuba
+        travel_time = "1:00"
+        travel_start = datetime.strptime(self.curent_time, "%H:%M")
+        hours, minutes = map(int, travel_time.split(":"))
+        duration = timedelta(hours=hours, minutes=minutes)
+        self.tour_time.append(duration)
+        travel_end = travel_start + duration
+        self.curent_time = str(str(travel_end.hour) +":"+ str(travel_end.minute))
+        available_width = max(self.content_frame.map_frame.tour_creator_frame._parent_canvas.winfo_width() - 30, 1)
+        ctk.CTkLabel(tour_travel_frame, text=f"Travel Time: {travel_start.hour}:{travel_start.minute} - {travel_end.hour}:{travel_end.minute}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=1, column=0, padx=5, pady=5)
+        return tour_travel_frame
+        
 
 if __name__ == "__main__":
     app = Navbar()
