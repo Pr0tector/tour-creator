@@ -1,7 +1,9 @@
+from datetime import datetime, timedelta
+import json
 import math
 from pathlib import Path
 from tkinter import *
-from datetime import datetime, timedelta
+import urllib.request
 
 import customtkinter as ctk
 import sqlite3
@@ -12,6 +14,12 @@ DATABASE_PATH = Path(__file__).with_name("database.db")
 DEFAULT_MARKER_CIRCLE_COLOR = "#9B261E"
 DEFAULT_MARKER_OUTSIDE_COLOR = "#C5542D"
 DEFAULT_MARKER_TEXT_COLOR = "#9B261E"
+
+DEFAULT_LOCATION_CLOSING_TIME = "23:59"
+DEFAULT_LOCATION_OPENING_TIME = "0:00"
+DEFAULT_TOUR_START = "16:00"
+DEFAULT_TRAVEL_DURATION = "0:30"
+DEFAULT_VISIT_DURATION = "1:00"
 
 SELECTED_MARKER_CIRCLE_COLOR = "#1A5FB4"
 SELECTED_MARKER_OUTSIDE_COLOR = "#3584E4"
@@ -494,6 +502,8 @@ class Navbar(ctk.CTk):
                     """
                     SELECT
                         p.name,
+                        p.coordinate_x,
+                        p.coordinate_y,
                         d.opening_time,
                         d.closing_time,
                         d.visit_duration
@@ -609,7 +619,7 @@ class Navbar(ctk.CTk):
         try:
             with sqlite3.connect(DATABASE_PATH) as connection:
                 cursor = connection.execute(
-                    f"UPDATE places SET {', '.join(fields)} WHERE place_id = ?",
+                    f"UPDATE places SET {", ".join(fields)} WHERE place_id = ?",
                     (*values, place_id),
                 )
         except sqlite3.Error as error:
@@ -698,7 +708,7 @@ class Navbar(ctk.CTk):
                         return False, self.navigate_to("Edit Information")
 
                 cursor = connection.execute(
-                    f"UPDATE descriptions SET {', '.join(fields)} "
+                    f"UPDATE descriptions SET {", ".join(fields)} "
                     "WHERE description_id = ?",
                     (*values, description_id),
                 )
@@ -769,83 +779,134 @@ class Navbar(ctk.CTk):
         self.button_create_tour.pack_forget()
         self.content_frame.map_frame.tour_creator_frame = ctk.CTkScrollableFrame(self.content_frame.map_frame, fg_color="#27571A")
         self.content_frame.map_frame.tour_creator_frame.pack(side="right", fill="y")
+
         self.tour_locations = []
-        self.tour_time = []
-        self.curent_time = "10:00"
+        self.tour_travel_cache = {}
+        self.tour_widgets = []
 
         add_tour_location_button_state = "normal" if getattr(self, "selected_place_id", None) is not None else "disabled"
         self.add_tour_location_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="Add Location", command=self.add_tour_location, fg_color="#343638", state=add_tour_location_button_state)
         self.add_tour_location_button.pack(side="top")
 
     def add_tour_location(self):
-        if getattr(self, "selected_place_id", None) is None:
+        place_id = getattr(self, "selected_place_id", None)
+        if place_id is None:
             return
 
         info = self.get_place_tour_info(self.selected_place_id)
         if info is None:
             return
 
-        travel = None
-        if len(self.tour_locations) != 0:
-            travel = self.add_travel()
+        self.tour_locations.append({
+            "place_id": place_id,
+            "name": info["name"],
+            "x": info["coordinate_x"],
+            "y": info["coordinate_y"],
+            "opening_time": info["opening_time"] or DEFAULT_LOCATION_OPENING_TIME,
+            "closing_time": info["closing_time"] or DEFAULT_LOCATION_CLOSING_TIME,
+            "visit_duration": info["visit_duration"] or DEFAULT_VISIT_DURATION
+        })
 
-        name = info["name"]
-        opening_time, closing_time = info["opening_time"] or "0:00", info["closing_time"] or "23:59"
-        visit_duration = info["visit_duration"] or "0:30"
+        self.render_tour()
 
+    def remove_tour_location(self, stop_index):
+        if 0 <= stop_index < len(self.tour_locations):
+            self.tour_locations.pop(stop_index)
+            self.render_tour()
+
+    def add_tour_travel(self, current_time, available_width, origin_tour_stop=None, destination_tour_stop=None):
+        travel_duration = self.fetch_tour_travel_duration(origin_tour_stop, destination_tour_stop)
+        travel_end = current_time + travel_duration
+
+        tour_card = self.create_tour_card()
+        ctk.CTkLabel(tour_card, text=f"Travel Time: {self.format_time(current_time)} - {self.format_time(travel_end)}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=0, column=0, padx=5, pady=5)
+
+        self.tour_widgets.append(tour_card)
+        return travel_end
+
+    def fetch_tour_travel_duration(self, origin_tour_stop, destination_tour_stop):
+        if origin_tour_stop is None or destination_tour_stop is None:
+            return self.parse_duration(DEFAULT_TRAVEL_DURATION)
+
+        lat1, lon1 = origin_tour_stop["x"], origin_tour_stop["y"]
+        lat2, lon2 = destination_tour_stop["x"], destination_tour_stop["y"]
+
+        if None in (lat1, lon1, lat2, lon2):
+            return self.parse_duration(DEFAULT_TRAVEL_DURATION)
+
+        cache_key = (origin_tour_stop["place_id"], destination_tour_stop["place_id"], "driving")
+        if cache_key in self.tour_travel_cache:
+            return self.tour_travel_cache[cache_key]
+
+        url = f"https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}?overview=false"
+        try:
+            with urllib.request.urlopen(url, timeout=5) as response:
+                data = json.loads(response.read().decode())
+
+            if data.get("code") == "Ok" and data.get("routes"):
+                seconds = data["routes"][0]["duration"]
+                duration = timedelta(minutes=round(seconds / 60))
+                self.tour_travel_cache[cache_key] = duration
+                return duration
+        except Exception as error:
+            print(f"Nie udało się obliczyć czasu podróży: {error}")
+
+        return self.parse_duration(DEFAULT_TRAVEL_DURATION)
+
+    def render_tour(self):
+        for widget in self.tour_widgets:
+            widget.destroy()
+        self.tour_widgets.clear()
 
         self.content_frame.map_frame.tour_creator_frame.update_idletasks()
         available_width = max(self.content_frame.map_frame.tour_creator_frame._parent_canvas.winfo_width() - 30, 1)
 
-        tour_location_frame = Frame(self.content_frame.map_frame.tour_creator_frame, bg="#000000")
-        tour_location_frame.grid_columnconfigure(0, weight=1)
-        tour_location_frame.pack(fill="x", padx=10, pady=5)
-        self.tour_locations.append(tour_location_frame)
+        current_time = datetime.strptime(DEFAULT_TOUR_START, "%H:%M")
 
-        ctk.CTkLabel(tour_location_frame, text=name, font=("Arial", 12, "bold"), justify="center", wraplength=available_width).grid(row=0, column=0, padx=5, pady=5)
-        ctk.CTkLabel(tour_location_frame, text=f"Working Hours: {opening_time} - {closing_time}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=1, column=0, padx=5, pady=5)
-        ctk.CTkLabel(tour_location_frame, text=f"Visit Duration: {visit_duration}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=2, column=0, padx=5, pady=5)
-        start = self.curent_time
-        visit_start = datetime.strptime(self.curent_time, "%H:%M")
-        hours, minutes = map(int, visit_duration.split(":"))
-        duration = timedelta(hours=hours, minutes=minutes)
-        self.tour_time.append(duration)
-        visit_end = visit_start + duration
-        self.curent_time = str(str(visit_end.hour) +":"+ str(visit_end.minute))
-        if(datetime.strptime(opening_time, "%H:%M") <= datetime.strptime(start, "%H:%M") and datetime.strptime(closing_time, "%H:%M") >= datetime.strptime(self.curent_time, "%H:%M")):
-            ctk.CTkLabel(tour_location_frame, text=f"Visit Time: {visit_start.hour}:{visit_start.minute} - {visit_end.hour}:{visit_end.minute}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=3, column=0, padx=5, pady=5)
-        else:
-            ctk.CTkLabel(tour_location_frame, text=f"Visitation is impossible", font=("Arial", 12), justify="center", wraplength=available_width, text_color="#FF0000").grid(row=3, column=0, padx=5, pady=5)
-        button = ctk.CTkButton(tour_location_frame, text="Remove Location", command=lambda frame=tour_location_frame, travel=travel: self.remove_location(frame, travel), fg_color="#343638")
-        button.grid(row=4, column=0, padx=5, pady=5)
+        for index, tour_location in enumerate(self.tour_locations):
+            if index > 0:
+                current_time = self.add_tour_travel(current_time, available_width, origin_tour_stop=self.tour_locations[index - 1], destination_tour_stop=tour_location)
 
-    def remove_location(self, frame, travel):
-        if frame in self.tour_locations:
-            self.tour_locations.remove(frame)
-            if(len(self.tour_locations) > 1):
-                self.tour_locations.remove(travel)
+            visit_start = current_time
+            visit_end = visit_start + self.parse_duration(tour_location["visit_duration"])
+            current_time = visit_end
 
-        frame.destroy()
-        if(len(self.tour_locations) > 1):
-            travel.destroy()
-        
-    def add_travel(self):
-        tour_travel_frame = Frame(self.content_frame.map_frame.tour_creator_frame, bg="#000000")
-        tour_travel_frame.grid_columnconfigure(0, weight=1)
-        tour_travel_frame.pack(fill="x", padx=10, pady=5)
-        self.tour_locations.append(tour_travel_frame)
-        #dodać pobieranie czasu poróży Kuba
-        travel_time = "1:00"
-        travel_start = datetime.strptime(self.curent_time, "%H:%M")
-        hours, minutes = map(int, travel_time.split(":"))
-        duration = timedelta(hours=hours, minutes=minutes)
-        self.tour_time.append(duration)
-        travel_end = travel_start + duration
-        self.curent_time = str(str(travel_end.hour) +":"+ str(travel_end.minute))
-        available_width = max(self.content_frame.map_frame.tour_creator_frame._parent_canvas.winfo_width() - 30, 1)
-        ctk.CTkLabel(tour_travel_frame, text=f"Travel Time: {travel_start.hour}:{travel_start.minute} - {travel_end.hour}:{travel_end.minute}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=1, column=0, padx=5, pady=5)
-        return tour_travel_frame
-        
+            tour_card = self.create_tour_card()
+            self.tour_widgets.append(tour_card)
+
+            ctk.CTkLabel(tour_card, text=tour_location["name"], font=("Arial", 12, "bold"), justify="center", wraplength=available_width).grid(row=0, column=0, padx=5, pady=5)
+            ctk.CTkLabel(tour_card, text=f"Working Hours: {tour_location["opening_time"]} - {tour_location["closing_time"]}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=1, column=0, padx=5, pady=5)
+            ctk.CTkLabel(tour_card, text=f"Visit Duration: {tour_location["visit_duration"]}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=2, column=0, padx=5, pady=5)
+
+            if self.is_visit_within_hours(visit_start, visit_end, tour_location["opening_time"], tour_location["closing_time"]):
+                status_text = f"Visit Time: {self.format_time(visit_start)} - {self.format_time(visit_end)}"
+                status_color = None
+            else:
+                status_text = "Visit is not possible."
+                status_color = "#FF0000"
+
+            status_label = ctk.CTkLabel(tour_card, text=status_text, font=("Arial", 12), justify="center", wraplength=available_width, text_color=status_color)
+            status_label.grid(row=3, column=0, padx=5, pady=5)
+
+            ctk.CTkButton(tour_card, text="Remove Location", command=lambda idx=index: self.remove_tour_location(idx), fg_color="#343638").grid(row=4, column=0, padx=5, pady=5)
+
+    def create_tour_card(self):
+        tour_card = Frame(self.content_frame.map_frame.tour_creator_frame, bg="#000000")
+        tour_card.grid_columnconfigure(0, weight=1)
+        tour_card.pack(fill="x", padx=10, pady=5)
+        return tour_card
+
+    def format_time(self, dt):
+        return f"{dt.hour}:{dt.minute:02d}"
+
+    def is_visit_within_hours(self, visit_start, visit_end, opening_hours, closing_hours):
+        opening_dt = datetime.strptime(opening_hours, "%H:%M")
+        closing_dt = datetime.strptime(closing_hours, "%H:%M")
+        return opening_dt <= visit_start and visit_end <= closing_dt
+
+    def parse_duration(self, duration):
+        hours, minutes = map(int, duration.split(":"))
+        return timedelta(hours=hours, minutes=minutes)
 
 if __name__ == "__main__":
     app = Navbar()
