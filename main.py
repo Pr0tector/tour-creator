@@ -17,7 +17,7 @@ DEFAULT_MARKER_TEXT_COLOR = "#9B261E"
 
 DEFAULT_LOCATION_CLOSING_TIME = "23:59"
 DEFAULT_LOCATION_OPENING_TIME = "0:00"
-DEFAULT_TOUR_START = "16:00"
+DEFAULT_TOUR_START = "10:00"
 DEFAULT_TRAVEL_DURATION = "0:30"
 DEFAULT_VISIT_DURATION = "1:00"
 
@@ -785,8 +785,19 @@ class Navbar(ctk.CTk):
         self.tour_widgets = []
 
         add_tour_location_button_state = "normal" if getattr(self, "selected_place_id", None) is not None else "disabled"
+        current_time = datetime.strptime(DEFAULT_TOUR_START, "%H:%M")
+        #Poprawić wyświetlania
+        self.tour_start = ctk.CTkLabel(self.content_frame.map_frame.tour_creator_frame, text=f"Tour starts at: {current_time.hour}:{current_time.minute:02}", font=("Arial", 12), justify="center", state=add_tour_location_button_state).pack(side="top")
+        self.add_time_to_start_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="+", command=self.add_time, fg_color="#343638", state=add_tour_location_button_state)
+        self.add_time_to_start_button.pack(side="left")
+        self.subtract_time_to_start_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="-", command=self.subtract_time, fg_color="#343638", state=add_tour_location_button_state)
+        self.subtract_time_to_start_button.pack(side="right")
         self.add_tour_location_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="Add Location", command=self.add_tour_location, fg_color="#343638", state=add_tour_location_button_state)
         self.add_tour_location_button.pack(side="top")
+        self.cancel_tour_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="Cancel Tour", command=self.cancel_tour, fg_color="#343638", state=add_tour_location_button_state)
+        self.cancel_tour_button.pack(side="left")
+        self.subtract_time_to_start_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="Print Tour", command=self.print_tour, fg_color="#343638", state=add_tour_location_button_state)
+        self.subtract_time_to_start_button.pack(side="right")
 
     def add_tour_location(self):
         place_id = getattr(self, "selected_place_id", None)
@@ -888,6 +899,8 @@ class Navbar(ctk.CTk):
             status_label = ctk.CTkLabel(tour_card, text=status_text, font=("Arial", 12), justify="center", wraplength=available_width, text_color=status_color)
             status_label.grid(row=3, column=0, padx=5, pady=5)
 
+            ctk.CTkButton(tour_card, text="↑", command=self.up, fg_color="#343638")
+            ctk.CTkButton(tour_card, text="↓", command=self.down, fg_color="#343638")
             ctk.CTkButton(tour_card, text="Remove Location", command=lambda idx=index: self.remove_tour_location(idx), fg_color="#343638").grid(row=4, column=0, padx=5, pady=5)
 
     def create_tour_card(self):
@@ -907,6 +920,28 @@ class Navbar(ctk.CTk):
     def parse_duration(self, duration):
         hours, minutes = map(int, duration.split(":"))
         return timedelta(hours=hours, minutes=minutes)
+
+    def add_time(self):
+        DEFAULT_TOUR_START = datetime.strptime(DEFAULT_TOUR_START, "%H:%M") + self.parse_duration("0:30")
+        self.tour_start.text = f"Tour starts at: {DEFAULT_TOUR_START}"
+        DEFAULT_TOUR_START = str(DEFAULT_TOUR_START)
+
+    def subtract_time(self):
+        DEFAULT_TOUR_START = datetime.strptime(DEFAULT_TOUR_START, "%H:%M") - self.parse_duration("0:30")
+        self.tour_start.text = f"Tour starts at: {DEFAULT_TOUR_START}"
+        DEFAULT_TOUR_START = str(DEFAULT_TOUR_START)
+    #Dodaj przenoszenie kart Kuba
+    def up(self):
+        print("XD")
+
+    def down(self):
+        print("XD")
+    #Dodaj zakańczanie wycieczki Kuba
+    def cancel_tour(self):
+        print("XD")
+
+    def print_tour(self):
+        print("XD")
 
 if __name__ == "__main__":
     app = Navbar()
