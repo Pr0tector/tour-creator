@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 from tkinter import *
+from tkinter.filedialog import *
 import urllib.request
 
 import customtkinter as ctk
@@ -24,6 +25,8 @@ DEFAULT_VISIT_DURATION = "1:00"
 SELECTED_MARKER_CIRCLE_COLOR = "#1A5FB4"
 SELECTED_MARKER_OUTSIDE_COLOR = "#3584E4"
 SELECTED_MARKER_TEXT_COLOR = "#1A5FB4"
+
+TOUR_TIME_STEP_MINUTES = 30
 
 class Navbar(ctk.CTk):
     def __init__(self):
@@ -781,23 +784,38 @@ class Navbar(ctk.CTk):
         self.content_frame.map_frame.tour_creator_frame.pack(side="right", fill="y")
 
         self.tour_locations = []
+        self.tour_start_time = datetime.strptime(DEFAULT_TOUR_START, "%H:%M")
         self.tour_travel_cache = {}
         self.tour_widgets = []
 
+        # Row 1: tour start time + tour time adjustment buttons
+        tour_start_row = ctk.CTkFrame(self.content_frame.map_frame.tour_creator_frame, fg_color="transparent")
+        tour_start_row.pack(fill="x", pady=(0, 5))
+
+        self.subtract_tour_time_button = ctk.CTkButton(tour_start_row, text="-", width=30, command=self.subtract_tour_location_time, fg_color="#343638")
+        self.subtract_tour_time_button.pack(side="left")
+
+        self.tour_start_label = ctk.CTkLabel(tour_start_row, text=f"Tour Start: {self.format_time(self.tour_start_time)}", font=("Arial", 12, "bold"), justify="center")
+        self.tour_start_label.pack(side="left", expand=True)
+
+        self.add_tour_time_button = ctk.CTkButton(tour_start_row, text="+", width=30, command=self.add_tour_location_time, fg_color="#343638")
+        self.add_tour_time_button.pack(side="right")
+
+        # Row 2: add tour location button
         add_tour_location_button_state = "normal" if getattr(self, "selected_place_id", None) is not None else "disabled"
-        current_time = datetime.strptime(DEFAULT_TOUR_START, "%H:%M")
-        #Poprawić wyświetlania
-        self.tour_start = ctk.CTkLabel(self.content_frame.map_frame.tour_creator_frame, text=f"Tour starts at: {current_time.hour}:{current_time.minute:02}", font=("Arial", 12), justify="center", state=add_tour_location_button_state).pack(side="top")
-        self.add_time_to_start_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="+", command=self.add_time, fg_color="#343638", state=add_tour_location_button_state)
-        self.add_time_to_start_button.pack(side="left")
-        self.subtract_time_to_start_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="-", command=self.subtract_time, fg_color="#343638", state=add_tour_location_button_state)
-        self.subtract_time_to_start_button.pack(side="right")
         self.add_tour_location_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="Add Location", command=self.add_tour_location, fg_color="#343638", state=add_tour_location_button_state)
-        self.add_tour_location_button.pack(side="top")
-        self.cancel_tour_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="Cancel Tour", command=self.cancel_tour, fg_color="#343638", state=add_tour_location_button_state)
-        self.cancel_tour_button.pack(side="left")
-        self.subtract_time_to_start_button = ctk.CTkButton(self.content_frame.map_frame.tour_creator_frame, text="Print Tour", command=self.print_tour, fg_color="#343638", state=add_tour_location_button_state)
-        self.subtract_time_to_start_button.pack(side="right")
+        self.add_tour_location_button.pack(fill="x", pady=(0, 5))
+
+        # Row 3: cancel tour button + export tour button
+        tour_action_row = ctk.CTkFrame(self.content_frame.map_frame.tour_creator_frame, fg_color="transparent")
+        tour_action_row.pack(fill="x", pady=(0, 5))
+        tour_action_row.grid_columnconfigure((0, 1), weight=1)
+
+        self.cancel_tour_button = ctk.CTkButton(tour_action_row, text="Cancel Tour", command=self.cancel_tour, fg_color="#343638")
+        self.cancel_tour_button.grid(row=0, column=0, sticky="ew", padx=(0, 2.5))
+
+        self.export_tour_button = ctk.CTkButton(tour_action_row, text="Export Tour", command=self.export_tour, fg_color="#343638")
+        self.export_tour_button.grid(row=0, column=1, sticky="ew", padx=(2.5, 0))
 
     def add_tour_location(self):
         place_id = getattr(self, "selected_place_id", None)
@@ -820,9 +838,9 @@ class Navbar(ctk.CTk):
 
         self.render_tour()
 
-    def remove_tour_location(self, stop_index):
-        if 0 <= stop_index < len(self.tour_locations):
-            self.tour_locations.pop(stop_index)
+    def remove_tour_location(self, index):
+        if 0 <= index < len(self.tour_locations):
+            self.tour_locations.pop(index)
             self.render_tour()
 
     def add_tour_travel(self, current_time, available_width, origin_tour_stop=None, destination_tour_stop=None):
@@ -872,7 +890,8 @@ class Navbar(ctk.CTk):
         self.content_frame.map_frame.tour_creator_frame.update_idletasks()
         available_width = max(self.content_frame.map_frame.tour_creator_frame._parent_canvas.winfo_width() - 30, 1)
 
-        current_time = datetime.strptime(DEFAULT_TOUR_START, "%H:%M")
+        current_time = self.tour_start_time
+        total_tour_locations = len(self.tour_locations)
 
         for index, tour_location in enumerate(self.tour_locations):
             if index > 0:
@@ -885,9 +904,9 @@ class Navbar(ctk.CTk):
             tour_card = self.create_tour_card()
             self.tour_widgets.append(tour_card)
 
-            ctk.CTkLabel(tour_card, text=tour_location["name"], font=("Arial", 12, "bold"), justify="center", wraplength=available_width).grid(row=0, column=0, padx=5, pady=5)
-            ctk.CTkLabel(tour_card, text=f"Working Hours: {tour_location["opening_time"]} - {tour_location["closing_time"]}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=1, column=0, padx=5, pady=5)
-            ctk.CTkLabel(tour_card, text=f"Visit Duration: {tour_location["visit_duration"]}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=2, column=0, padx=5, pady=5)
+            ctk.CTkLabel(tour_card, text=f"{index + 1}. {tour_location["name"]}", font=("Arial", 12, "bold"), justify="center", wraplength=available_width).grid(row=0, column=0, padx=5, pady=2.5)
+            ctk.CTkLabel(tour_card, text=f"Working Hours: {tour_location["opening_time"]} - {tour_location["closing_time"]}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=1, column=0, padx=5, pady=2.5)
+            ctk.CTkLabel(tour_card, text=f"Visit Duration: {tour_location["visit_duration"]}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=2, column=0, padx=5, pady=2.5)
 
             if self.is_visit_within_hours(visit_start, visit_end, tour_location["opening_time"], tour_location["closing_time"]):
                 status_text = f"Visit Time: {self.format_time(visit_start)} - {self.format_time(visit_end)}"
@@ -896,17 +915,29 @@ class Navbar(ctk.CTk):
                 status_text = "Visit is not possible."
                 status_color = "#FF0000"
 
-            status_label = ctk.CTkLabel(tour_card, text=status_text, font=("Arial", 12), justify="center", wraplength=available_width, text_color=status_color)
-            status_label.grid(row=3, column=0, padx=5, pady=5)
+            ctk.CTkLabel(tour_card, text=status_text, font=("Arial", 12), justify="center", wraplength=available_width, text_color=status_color).grid(row=3, column=0, padx=5, pady=5)
 
-            ctk.CTkButton(tour_card, text="↑", command=self.up, fg_color="#343638")
-            ctk.CTkButton(tour_card, text="↓", command=self.down, fg_color="#343638")
-            ctk.CTkButton(tour_card, text="Remove Location", command=lambda idx=index: self.remove_tour_location(idx), fg_color="#343638").grid(row=4, column=0, padx=5, pady=5)
+            tour_location_action_row = Frame(tour_card, bg="#000000")
+            tour_location_action_row.grid(row=4, column=0, padx=5, pady=(0, 5))
+
+            ctk.CTkButton(tour_location_action_row, text="↑", width=30, command=lambda idx=index: self.move_tour_location_up(idx), fg_color="#343638", state="normal" if index > 0 else "disabled").pack(side="left", padx=(0, 5))
+            ctk.CTkButton(tour_location_action_row, text="↓", width=30, command=lambda idx=index: self.move_tour_location_down(idx), fg_color="#343638", state="normal" if index < total_tour_locations - 1 else "disabled").pack(side="left", padx=(0, 5))
+            ctk.CTkButton(tour_location_action_row, text="Remove Location", command=lambda idx=index: self.remove_tour_location(idx), fg_color="#343638").pack(side="left")
+
+    def adjust_tour_start_time(self, minutes):
+        new_time = self.tour_start_time + timedelta(minutes=minutes)
+
+        if new_time.day != self.tour_start_time.day:
+            return
+
+        self.tour_start_time = new_time
+        self.tour_start_label.configure(text=f"Tour Start: {self.format_time(self.tour_start_time)}")
+        self.render_tour()
 
     def create_tour_card(self):
         tour_card = Frame(self.content_frame.map_frame.tour_creator_frame, bg="#000000")
         tour_card.grid_columnconfigure(0, weight=1)
-        tour_card.pack(fill="x", padx=10, pady=5)
+        tour_card.pack(fill="x", pady=(0, 5))
         return tour_card
 
     def format_time(self, dt):
@@ -921,27 +952,59 @@ class Navbar(ctk.CTk):
         hours, minutes = map(int, duration.split(":"))
         return timedelta(hours=hours, minutes=minutes)
 
-    def add_time(self):
-        DEFAULT_TOUR_START = datetime.strptime(DEFAULT_TOUR_START, "%H:%M") + self.parse_duration("0:30")
-        self.tour_start.text = f"Tour starts at: {DEFAULT_TOUR_START}"
-        DEFAULT_TOUR_START = str(DEFAULT_TOUR_START)
+    def add_tour_location_time(self):
+        self.adjust_tour_start_time(TOUR_TIME_STEP_MINUTES)
 
-    def subtract_time(self):
-        DEFAULT_TOUR_START = datetime.strptime(DEFAULT_TOUR_START, "%H:%M") - self.parse_duration("0:30")
-        self.tour_start.text = f"Tour starts at: {DEFAULT_TOUR_START}"
-        DEFAULT_TOUR_START = str(DEFAULT_TOUR_START)
-    #Dodaj przenoszenie kart Kuba
-    def up(self):
-        print("XD")
-
-    def down(self):
-        print("XD")
-    #Dodaj zakańczanie wycieczki Kuba
     def cancel_tour(self):
-        print("XD")
+        if hasattr(self.content_frame.map_frame, "tour_creator_frame"):
+            self.content_frame.map_frame.tour_creator_frame.destroy()
+            delattr(self.content_frame.map_frame, "tour_creator_frame")
 
-    def print_tour(self):
-        print("XD")
+        self.tour_locations = []
+        self.tour_widgets = []
+
+        self.button_create_tour.pack(side="right", anchor="ne")
+
+    def export_tour(self):
+        if not getattr(self, "tour_locations", None):
+            return
+
+        file_path = asksaveasfilename(title="Export Tour", defaultextension=".txt", filetypes=[("Text files", "*.txt"), ("All files", "*.*")], initialfile="tour.txt")
+        if not file_path:
+            return
+
+        current_time = self.tour_start_time
+        lines = [f"Tour Start: {self.format_time(current_time)}", ""]
+
+        for index, stop in enumerate(self.tour_locations):
+            if index > 0:
+                travel_duration = self.fetch_tour_travel_duration(self.tour_locations[index - 1], stop)
+                travel_end = current_time + travel_duration
+                lines.extend(["", f"Travel: {self.format_time(current_time)} - {self.format_time(travel_end)}", ""])
+                current_time = travel_end
+
+            visit_start = current_time
+            visit_end = visit_start + self.parse_duration(stop["visit_duration"])
+            current_time = visit_end
+
+            within_hours = self.is_visit_within_hours(visit_start, visit_end, stop["opening_time"], stop["closing_time"])
+            status = (f"Visit Time: {self.format_time(visit_start)} - {self.format_time(visit_end)}" if within_hours else "Visit is not possible.")
+            lines.extend([f"{index + 1}. {stop['name']}", f"Working Hours: {stop["opening_time"]} - {stop["closing_time"]}", f"Visit Duration: {stop["visit_duration"]}", status])
+
+        Path(file_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def move_tour_location_down(self, index):
+        if 0 <= index < len(self.tour_locations) - 1:
+            self.tour_locations[index + 1], self.tour_locations[index] = (self.tour_locations[index], self.tour_locations[index + 1])
+            self.render_tour()
+
+    def move_tour_location_up(self, index):
+        if 0 < index < len(self.tour_locations):
+            self.tour_locations[index - 1], self.tour_locations[index] = (self.tour_locations[index], self.tour_locations[index - 1])
+            self.render_tour()
+
+    def subtract_tour_location_time(self):
+        self.adjust_tour_start_time(-TOUR_TIME_STEP_MINUTES)
 
 if __name__ == "__main__":
     app = Navbar()
