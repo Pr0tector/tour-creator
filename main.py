@@ -15,18 +15,19 @@ DATABASE_PATH = Path(__file__).with_name("database.db")
 DEFAULT_MARKER_CIRCLE_COLOR = "#9B261E"
 DEFAULT_MARKER_OUTSIDE_COLOR = "#C5542D"
 DEFAULT_MARKER_TEXT_COLOR = "#9B261E"
+TOUR_PATH_COLOR = "#1A5FB4"
+TOUR_PATH_WIDTH = 4
 
 DEFAULT_LOCATION_CLOSING_TIME = "23:59"
 DEFAULT_LOCATION_OPENING_TIME = "0:00"
 DEFAULT_TOUR_START = "10:00"
 DEFAULT_TRAVEL_DURATION = "0:30"
 DEFAULT_VISIT_DURATION = "1:00"
+TOUR_TIME_STEP = 30
 
 SELECTED_MARKER_CIRCLE_COLOR = "#1A5FB4"
 SELECTED_MARKER_OUTSIDE_COLOR = "#3584E4"
 SELECTED_MARKER_TEXT_COLOR = "#1A5FB4"
-
-TOUR_TIME_STEP_MINUTES = 30
 
 class Navbar(ctk.CTk):
     def __init__(self):
@@ -784,6 +785,7 @@ class Navbar(ctk.CTk):
         self.content_frame.map_frame.tour_creator_frame.pack(side="right", fill="y")
 
         self.tour_locations = []
+        self.tour_path = None
         self.tour_start_time = datetime.strptime(DEFAULT_TOUR_START, "%H:%M")
         self.tour_travel_cache = {}
         self.tour_widgets = []
@@ -844,8 +846,8 @@ class Navbar(ctk.CTk):
             self.render_tour()
 
     def add_tour_travel(self, current_time, available_width, origin_tour_stop=None, destination_tour_stop=None):
-        travel_duration = self.fetch_tour_travel_duration(origin_tour_stop, destination_tour_stop)
-        travel_end = current_time + travel_duration
+        tour_leg = self.fetch_tour_leg(origin_tour_stop, destination_tour_stop)
+        travel_end = current_time + tour_leg["duration"]
 
         tour_card = self.create_tour_card()
         ctk.CTkLabel(tour_card, text=f"Travel Time: {self.format_time(current_time)} - {self.format_time(travel_end)}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=0, column=0, padx=5, pady=5)
@@ -853,7 +855,7 @@ class Navbar(ctk.CTk):
         self.tour_widgets.append(tour_card)
         return travel_end
 
-    def fetch_tour_travel_duration(self, origin_tour_stop, destination_tour_stop):
+    def fetch_tour_leg(self, origin_tour_stop, destination_tour_stop):
         if origin_tour_stop is None or destination_tour_stop is None:
             return self.parse_duration(DEFAULT_TRAVEL_DURATION)
 
@@ -861,26 +863,41 @@ class Navbar(ctk.CTk):
         lat2, lon2 = destination_tour_stop["x"], destination_tour_stop["y"]
 
         if None in (lat1, lon1, lat2, lon2):
-            return self.parse_duration(DEFAULT_TRAVEL_DURATION)
+            return {
+                "duration": self.parse_duration(DEFAULT_TRAVEL_DURATION),
+                "path": []
+            }
 
         cache_key = (origin_tour_stop["place_id"], destination_tour_stop["place_id"], "driving")
         if cache_key in self.tour_travel_cache:
             return self.tour_travel_cache[cache_key]
 
-        url = f"https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}?overview=false"
+        fallback_leg = {
+            "duration": self.parse_duration(DEFAULT_TRAVEL_DURATION),
+            "path": [(lat1, lon1), (lat2, lon2)]
+        }
+
+        url = f"https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}?overview=full&geometries=geojson"
         try:
             with urllib.request.urlopen(url, timeout=5) as response:
                 data = json.loads(response.read().decode())
 
             if data.get("code") == "Ok" and data.get("routes"):
-                seconds = data["routes"][0]["duration"]
-                duration = timedelta(minutes=round(seconds / 60))
-                self.tour_travel_cache[cache_key] = duration
-                return duration
-        except Exception as error:
-            print(f"Nie udało się obliczyć czasu podróży: {error}")
+                route = data["routes"][0]
+                seconds = route["duration"]
+                road_points = [(lat, lon) for lon, lat in route["geometry"]["coordinates"]]
 
-        return self.parse_duration(DEFAULT_TRAVEL_DURATION)
+                leg = {
+                    "duration": timedelta(minutes=round(seconds / 60)),
+                    "path": road_points or fallback_leg["path"],
+                }
+
+                self.tour_travel_cache[cache_key] = leg
+                return leg
+        except Exception as error:
+            print(f"Nie udało się obliczyć trasy: {error}")
+
+        return fallback_leg
 
     def render_tour(self):
         for widget in self.tour_widgets:
@@ -924,6 +941,33 @@ class Navbar(ctk.CTk):
             ctk.CTkButton(tour_location_action_row, text="↓", width=30, command=lambda idx=index: self.move_tour_location_down(idx), fg_color="#343638", state="normal" if index < total_tour_locations - 1 else "disabled").pack(side="left", padx=(0, 5))
             ctk.CTkButton(tour_location_action_row, text="Remove Location", command=lambda idx=index: self.remove_tour_location(idx), fg_color="#343638").pack(side="left")
 
+        self.sync_tour_path()
+
+    def sync_tour_path(self):
+        if getattr(self, "tour_path", None) is not None:
+            self.tour_path.delete()
+            self.tour_path = None
+
+        if not hasattr(self, "map_widget"):
+            return
+
+        tour_locations = getattr(self, "tour_locations", [])
+        if len(tour_locations) < 2:
+            return
+
+        path_positions = []
+        for index in range(1, len(tour_locations)):
+            leg = self.fetch_tour_leg(tour_locations[index - 1], tour_locations[index])
+            segment = leg["path"]
+
+            if path_positions and segment and path_positions[-1] == segment[0]:
+                path_positions.extend(segment[1:])
+            else:
+                path_positions.extend(segment)
+
+        if len(path_positions) >= 2:
+            self.tour_path = self.map_widget.set_path(path_positions, color=TOUR_PATH_COLOR, width=TOUR_PATH_WIDTH)
+
     def adjust_tour_start_time(self, minutes):
         new_time = self.tour_start_time + timedelta(minutes=minutes)
 
@@ -953,7 +997,7 @@ class Navbar(ctk.CTk):
         return timedelta(hours=hours, minutes=minutes)
 
     def add_tour_location_time(self):
-        self.adjust_tour_start_time(TOUR_TIME_STEP_MINUTES)
+        self.adjust_tour_start_time(TOUR_TIME_STEP)
 
     def cancel_tour(self):
         if hasattr(self.content_frame.map_frame, "tour_creator_frame"):
@@ -962,6 +1006,7 @@ class Navbar(ctk.CTk):
 
         self.tour_locations = []
         self.tour_widgets = []
+        self.sync_tour_path()
 
         self.button_create_tour.pack(side="right", anchor="ne")
 
@@ -978,8 +1023,8 @@ class Navbar(ctk.CTk):
 
         for index, stop in enumerate(self.tour_locations):
             if index > 0:
-                travel_duration = self.fetch_tour_travel_duration(self.tour_locations[index - 1], stop)
-                travel_end = current_time + travel_duration
+                tour_leg = self.fetch_tour_leg(self.tour_locations[index - 1], stop)
+                travel_end = current_time + tour_leg["duration"]
                 lines.extend(["", f"Travel: {self.format_time(current_time)} - {self.format_time(travel_end)}", ""])
                 current_time = travel_end
 
@@ -1004,7 +1049,7 @@ class Navbar(ctk.CTk):
             self.render_tour()
 
     def subtract_tour_location_time(self):
-        self.adjust_tour_start_time(-TOUR_TIME_STEP_MINUTES)
+        self.adjust_tour_start_time(-TOUR_TIME_STEP)
 
 if __name__ == "__main__":
     app = Navbar()
