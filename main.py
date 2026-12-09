@@ -24,7 +24,7 @@ DEFAULT_LOCATION_OPENING_TIME = "0:00"
 DEFAULT_TOUR_START = "10:00"
 DEFAULT_TRAVEL_DURATION = "0:30"
 DEFAULT_VISIT_DURATION = "1:00"
-TOUR_TIME_STEP = 30
+TOUR_TIME_STEP = 15
 
 SELECTED_MARKER_CIRCLE_COLOR = "#1A5FB4"
 SELECTED_MARKER_OUTSIDE_COLOR = "#3584E4"
@@ -924,9 +924,22 @@ class Navbar(ctk.CTk):
             tour_card = self.create_tour_card()
             self.tour_widgets.append(tour_card)
 
+            # Row 1: tour location name
             ctk.CTkLabel(tour_card, text=f"{index + 1}. {tour_location["name"]}", font=("Arial", 12, "bold"), justify="center", wraplength=available_width).grid(row=0, column=0, padx=5, pady=2.5)
+
+            # Row 2: working hours
             ctk.CTkLabel(tour_card, text=f"Working Hours: {tour_location["opening_time"]} - {tour_location["closing_time"]}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=1, column=0, padx=5, pady=2.5)
-            ctk.CTkLabel(tour_card, text=f"Visit Duration: {tour_location["visit_duration"]}", font=("Arial", 12), justify="center", wraplength=available_width).grid(row=2, column=0, padx=5, pady=2.5)
+
+            # Row 3: visit duration
+            current_duration = self.parse_duration(tour_location["visit_duration"])
+            min_duration = timedelta(minutes=TOUR_TIME_STEP)
+
+            visit_duration_row = Frame(tour_card, bg="#000000")
+            visit_duration_row.grid(row=2, column=0, sticky="ew", padx=5, pady=2.5)
+
+            ctk.CTkButton(visit_duration_row, text="-", width=30, command=lambda idx=index: self.adjust_visit_duration(idx, -TOUR_TIME_STEP), fg_color="#343638", state="normal" if current_duration > min_duration else "disabled").pack(side="left")
+            ctk.CTkLabel(visit_duration_row, text=f"Visit Duration: {tour_location["visit_duration"]}", font=("Arial", 12), justify="center").pack(side="left", expand=True, fill="x")
+            ctk.CTkButton(visit_duration_row, text="+", width=30, command=lambda idx=index: self.adjust_visit_duration(idx, TOUR_TIME_STEP), fg_color="#343638").pack(side="right")
 
             if self.is_visit_within_hours(visit_start, visit_end, tour_location["opening_time"], tour_location["closing_time"]):
                 status_text = f"Visit Time: {self.format_time(visit_start)} - {self.format_time(visit_end)}"
@@ -979,6 +992,22 @@ class Navbar(ctk.CTk):
 
         self.tour_start_time = new_time
         self.tour_start_label.configure(text=f"Tour Start: {self.format_time(self.tour_start_time)}")
+        self.render_tour()
+
+    def adjust_visit_duration(self, index, minutes):
+        if not (0 <= index < len(self.tour_locations)):
+            return
+
+        current_duration = self.parse_duration(self.tour_locations[index]["visit_duration"])
+        new_duration = current_duration + timedelta(minutes=minutes)
+
+        min_duration = timedelta(minutes=TOUR_TIME_STEP)
+        if new_duration < min_duration:
+            return
+
+        total_minutes = int(new_duration.total_seconds() // 60)
+        hours, mins = divmod(total_minutes, 60)
+        self.tour_locations[index]["visit_duration"] = f"{hours}:{mins:02d}"
         self.render_tour()
 
     def create_tour_card(self):
