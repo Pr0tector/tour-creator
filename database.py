@@ -1,9 +1,11 @@
+from pathlib import Path
+
 import sqlite3
 
-DATABASE_NAME = "database.db"
+DATABASE_PATH = Path(__file__).with_name("database.db")
 
 def create_database():
-    connection = sqlite3.connect(DATABASE_NAME)
+    connection = sqlite3.connect(DATABASE_PATH)
     cursor = connection.cursor()
 
     # Table with places
@@ -40,9 +42,8 @@ def create_database():
 
     print("Database and tables were created successfully.")
 
-
 def add_example_data():
-    connection = sqlite3.connect(DATABASE_NAME)
+    connection = sqlite3.connect(DATABASE_PATH)
     cursor = connection.cursor()
 
     # Add example places
@@ -78,7 +79,7 @@ def add_example_data():
         wawel_id,
         "9:00",
         "17:00",
-        "2 hours",
+        "2:00",
         35.00,
         "Poland",
         "Krakow",
@@ -103,8 +104,8 @@ def add_example_data():
     """, (
         market_square_id,
         "00:00",
-        "24:00",
-        "1 hour 30 minutes",
+        "23:59",
+        "1:30",
         0.00,
         "Poland",
         "Krakow",
@@ -116,7 +117,6 @@ def add_example_data():
     connection.close()
 
     print("Example data was added successfully.")
-
 
 if __name__ == "__main__":
     create_database()
