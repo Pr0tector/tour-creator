@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
+import re
 from tkinter import *
 from tkinter.filedialog import *
 import urllib.request
@@ -734,6 +735,8 @@ class Navbar(ctk.CTk):
             self.map_widget.set_zoom(6)
             self.map_widget.pack(side="left", fill="both", expand=True)
 
+            self.map_widget.add_right_click_menu_command(label="Add Location", command=self.add_location_from_map, pass_coords=True)
+
         self.sync_map_markers()
 
     def create_place_marker(self, place_id, name, x, y, selected=False):
@@ -859,10 +862,10 @@ class Navbar(ctk.CTk):
         if origin_tour_stop is None or destination_tour_stop is None:
             return self.parse_duration(DEFAULT_TRAVEL_DURATION)
 
-        lat1, lon1 = origin_tour_stop["x"], origin_tour_stop["y"]
-        lat2, lon2 = destination_tour_stop["x"], destination_tour_stop["y"]
+        x1, y1 = origin_tour_stop["x"], origin_tour_stop["y"]
+        x2, y2 = destination_tour_stop["x"], destination_tour_stop["y"]
 
-        if None in (lat1, lon1, lat2, lon2):
+        if None in (x1, y1, x2, y2):
             return {
                 "duration": self.parse_duration(DEFAULT_TRAVEL_DURATION),
                 "path": []
@@ -874,10 +877,10 @@ class Navbar(ctk.CTk):
 
         fallback_leg = {
             "duration": self.parse_duration(DEFAULT_TRAVEL_DURATION),
-            "path": [(lat1, lon1), (lat2, lon2)]
+            "path": [(x1, y1), (x2, y2)]
         }
 
-        url = f"https://router.project-osrm.org/route/v1/driving/{lon1},{lat1};{lon2},{lat2}?overview=full&geometries=geojson"
+        url = f"https://router.project-osrm.org/route/v1/driving/{y1},{x1};{y2},{x2}?overview=full&geometries=geojson"
         try:
             with urllib.request.urlopen(url, timeout=5) as response:
                 data = json.loads(response.read().decode())
@@ -885,7 +888,7 @@ class Navbar(ctk.CTk):
             if data.get("code") == "Ok" and data.get("routes"):
                 route = data["routes"][0]
                 seconds = route["duration"]
-                road_points = [(lat, lon) for lon, lat in route["geometry"]["coordinates"]]
+                road_points = [(x, y) for y, x in route["geometry"]["coordinates"]]
 
                 leg = {
                     "duration": timedelta(minutes=round(seconds / 60)),
@@ -1050,6 +1053,104 @@ class Navbar(ctk.CTk):
 
     def subtract_tour_location_time(self):
         self.adjust_tour_start_time(-TOUR_TIME_STEP)
+
+    def reverse_geocode_location(self, x, y):
+        url = f"https://nominatim.openstreetmap.org/reverse?lat={x}&lon={y}&format=jsonv2&addressdetails=1&extratags=1&accept-language=pl"
+        request = urllib.request.Request(url, headers={"User-Agent": "TourCreatorApp/1.0"})
+
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                data = json.loads(response.read().decode())
+        except Exception as error:
+            print(f"Nie udało się pobrać danych lokalizacji: {error}")
+            return None
+
+        address_data = data.get("address") or {}
+        street = address_data.get("road") or ""
+        house_number = address_data.get("house_number") or ""
+        street_address = f"{street} {house_number}".strip()
+        city = address_data.get("city") or address_data.get("town") or address_data.get("village") or address_data.get("municipality") or ""
+        country = address_data.get("country") or ""
+        name = data.get("name") or street_address or city or f"Location ({x:.4f}, {y:.4f})"
+
+        extra_tags = data.get("extratags") or {}
+        description = extra_tags.get("description") or ""
+        opening_time, closing_time = DEFAULT_LOCATION_OPENING_TIME, DEFAULT_LOCATION_CLOSING_TIME
+        raw_opening_hours = extra_tags.get("opening_hours") or ""
+        opening_hours = re.search(r"(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})", raw_opening_hours)
+        if opening_hours:
+            opening_time, closing_time = opening_hours.group(1), opening_hours.group(2)
+
+        return {
+            "address": street_address,
+            "city": city,
+            "closing_time": closing_time,
+            "country": country,
+            "description": description,
+            "entry_price": 0.0,
+            "name": name,
+            "opening_time": opening_time,
+            "visit_duration": DEFAULT_VISIT_DURATION,
+        }
+
+    def add_location_from_map(self, coordinates):
+        x, y = coordinates
+        details = self.reverse_geocode_location(x, y) or {
+            "address": "",
+            "city": "",
+            "closing_time": DEFAULT_LOCATION_CLOSING_TIME,
+            "country": "",
+            "description": "",
+            "entry_price": 0.0,
+            "name": f"Location ({x:.4f}, {y:.4f})",
+            "opening_time": DEFAULT_LOCATION_OPENING_TIME,
+            "visit_duration": DEFAULT_VISIT_DURATION,
+        }
+
+        try:
+            with sqlite3.connect(DATABASE_PATH) as connection:
+                connection.execute("PRAGMA foreign_keys = ON")
+                cursor = connection.execute(
+                    """
+                    INSERT INTO places (name, coordinate_x, coordinate_y)
+                    VALUES (?, ?, ?)
+                    """,
+                    (details["name"], round(x, 6), round(y, 6)),
+                )
+                place_id = cursor.lastrowid
+
+                connection.execute(
+                    """
+                    INSERT INTO descriptions (
+                        place_id,
+                        address,
+                        city,
+                        closing_time,
+                        country,
+                        description,
+                        entry_price,
+                        opening_time,
+                        visit_duration
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        place_id,
+                        details["address"],
+                        details["city"],
+                        details["closing_time"],
+                        details["country"],
+                        details["description"],
+                        details["entry_price"],
+                        details["opening_time"],
+                        details["visit_duration"]
+                    ),
+                )
+        except sqlite3.Error as error:
+            print(f"Nie udało się zapisać lokalizacji z mapy: {error}")
+            return
+
+        self.sync_map_markers()
 
 if __name__ == "__main__":
     app = Navbar()
