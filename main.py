@@ -353,6 +353,39 @@ class Navbar(ctk.CTk):
             text="Lokalizacja została dodana.", text_color="#61d46b"
         )
 
+    def normalize_legacy_time(self, value):
+        """Pad a valid one-digit hour from older saved records before update."""
+        match = re.fullmatch(r"(\d{1,2}):([0-5]\d)", value)
+        if match:
+            return f"{int(match.group(1)):02d}:{match.group(2)}"
+        return value
+
+    def validate_visit_times(self, opening_time, closing_time, visit_duration):
+        """Check that hours and visit duration use HH:MM and fit the opening window."""
+        clock_pattern = r"(?:[01]?\d|2[0-3]):[0-5]\d"
+        duration_pattern = r"(?:[01]?\d|2[0-3]):[0-5]\d"
+
+        if not re.fullmatch(clock_pattern, opening_time):
+            return "Godzinę otwarcia podaj w formacie HH:MM, np. 09:00."
+        if not re.fullmatch(clock_pattern, closing_time):
+            return "Godzinę zamknięcia podaj w formacie HH:MM, np. 17:00."
+        if not re.fullmatch(duration_pattern, visit_duration):
+            return "Czas wizyty podaj w formacie HH:MM, np. 01:30."
+
+        def to_minutes(value):
+            hours, minutes = map(int, value.split(":"))
+            return hours * 60 + minutes
+
+        opening_minutes = to_minutes(opening_time)
+        closing_minutes = to_minutes(closing_time)
+        duration_minutes = to_minutes(visit_duration)
+
+        if opening_minutes >= closing_minutes:
+            return "Godzina otwarcia musi być wcześniejsza niż godzina zamknięcia."
+        if duration_minutes > closing_minutes - opening_minutes:
+            return "Czas wizyty nie mieści się w godzinach otwarcia."
+        return None
+
     def add_description(self):
         """Validate and save information associated with the selected place."""
         (
@@ -367,6 +400,13 @@ class Navbar(ctk.CTk):
         ) = (textbox.get().strip() for textbox in self.location_values[:-1])
         description = self.location_values[-1].get("1.0", "end").strip()
 
+        time_error = self.validate_visit_times(
+            opening_time, closing_time, visit_duration
+        )
+        if time_error:
+            self.location_message.configure(text=time_error, text_color="#ff6b6b")
+            return
+
         try:
             place_id = int(place.split(maxsplit=1)[0])
         except (IndexError, ValueError):
@@ -375,19 +415,6 @@ class Navbar(ctk.CTk):
             )
             return
 
-        hours, separator, minutes = visit_duration.partition(":")
-        if (
-            not separator
-            or not hours.isdigit()
-            or not minutes.isdigit()
-            or int(minutes) > 59
-        ):
-            self.location_message.configure(
-                text="Czas wizyty podaj w formacie godziny:minuty, np. 1:30.",
-                text_color="#ff6b6b",
-            )
-            return
-        visit_duration = f"{int(hours)}:{int(minutes):02d}"
 
         try:
             entry_price = float(entry_price)
@@ -657,6 +684,17 @@ class Navbar(ctk.CTk):
             address,
         ) = (textbox.get().strip() for textbox in self.location_values[:-1])
         description = self.location_values[-1].get("1.0", "end").strip()
+
+        opening_time = self.normalize_legacy_time(opening_time)
+        closing_time = self.normalize_legacy_time(closing_time)
+        visit_duration = self.normalize_legacy_time(visit_duration)
+
+        time_error = self.validate_visit_times(
+            opening_time, closing_time, visit_duration
+        )
+        if time_error:
+            self.location_message.configure(text=time_error, text_color="#ff6b6b")
+            return
 
         try:
             place_id = int(place.split(maxsplit=1)[0])
